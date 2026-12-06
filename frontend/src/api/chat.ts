@@ -10,8 +10,16 @@ import api from "./client";
 export interface ChatMessage {
   role: "user" | "assistant";
   content: string;
+  citations?: RetrievedSection[] | null;
 }
 
+export interface RetrievedSection {
+  act: string;
+  section: string;
+  text: string;
+  jurisdiction: string;
+  source_link?: string | null;
+}
 // Payload shape for backend /ai/chat
 export interface ChatRequest {
   query_text: string;
@@ -29,6 +37,7 @@ export interface ChatResponse {
   answer_primary?: string;
   answer_english?: string;
   confidence?: number;
+  retrieved_sections?: RetrievedSection[];
   [key: string]: any;
 }
 
@@ -45,6 +54,7 @@ export interface ChatMessageHistory {
     sessionId: number;
     role: "user" | "assistant";
     content: string;
+    citations?: RetrievedSection[] | null;
     createdAt: string;
 }
 

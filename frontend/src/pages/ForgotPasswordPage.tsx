@@ -26,6 +26,7 @@ const ForgotPasswordPage: React.FC = () => {
   // Form Data
   const [email, setEmail] = useState("");
   const [otp, setOtp] = useState("");
+  const [resetToken, setResetToken] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
 
@@ -86,11 +87,13 @@ const ForgotPasswordPage: React.FC = () => {
 
     setLoading(true);
     try {
-      await verifyOtpRequest(email, otp);
+      const token = await verifyOtpRequest(email, otp);
+      if (!token) throw new Error("Password reset service is out of date");
+      setResetToken(token);
       toast.success("OTP verified successfully");
       setStep("RESET");
     } catch (err: any) {
-      const msg = err?.response?.data?.message || "Invalid OTP";
+      const msg = err?.response?.data?.message || err?.message || "OTP verification failed";
 
       // Handle special errors
       if (
@@ -119,7 +122,7 @@ const ForgotPasswordPage: React.FC = () => {
 
     setLoading(true);
     try {
-      await resetPasswordRequest(email, newPassword);
+      await resetPasswordRequest(email, newPassword, resetToken);
       toast.success("Password reset successful. Please log in.");
       navigate("/auth");
     } catch (err: any) {
@@ -295,6 +298,19 @@ const ForgotPasswordPage: React.FC = () => {
               className="w-full h-11 bg-[#10B981] hover:bg-[#059669] text-white rounded-lg font-semibold transition-all shadow-sm mt-2"
             >
               {loading ? "Resetting..." : "Reset Password"}
+            </button>
+            <button
+              type="button"
+              disabled={loading}
+              onClick={() => {
+                setResetToken("");
+                setNewPassword("");
+                setConfirmPassword("");
+                setStep("EMAIL");
+              }}
+              className="text-sm text-gray-500 hover:text-gray-800 disabled:opacity-50"
+            >
+              Start over
             </button>
           </form>
         )}

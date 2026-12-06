@@ -2,7 +2,6 @@
 import express from 'express';
 import cors from 'cors';
 import dotenv from 'dotenv';
-import prisma from './config/db'; // Prisma import
 import authRoutes from './routes/auth';
 import lawsRoutes from "./routes/laws";
 import aiRoutes from "./routes/ai";
@@ -26,17 +25,6 @@ app.get('/health', (req, res) => {
   res.status(200).json({ status: 'ok' });
 });
 
-
-// Test database connection route
-app.get('/test-db', async (req, res) => {
-  try {
-    const users = await prisma.user.findMany(); // Fetch users
-    res.json({ message: 'DB connected successfully 🚀', users });
-  } catch (error) {
-    console.error('DB Test Error:', error);
-    res.status(500).json({ message: 'DB connection error ❌' });
-  }
-});
 
 //Auth routes
 app.use('/auth',authRoutes);

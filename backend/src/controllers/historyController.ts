@@ -1,5 +1,6 @@
 import { Request, Response } from "express";
 import prisma from "../config/db";
+import { decodeAnswer } from "./chatMessageContent";
 
 interface AuthUser {
   id: number;
@@ -61,7 +62,12 @@ export const getSession = async (req: Request, res: Response) => {
       return res.status(404).json({ message: "Session not found" });
     }
 
-    return res.json(session);
+    return res.json({
+      ...session,
+      messages: session.messages.map((message) => message.role === "assistant"
+        ? { ...message, ...decodeAnswer(message.content) }
+        : message),
+    });
   } catch (error) {
     return res.status(500).json({ message: "Failed to fetch session" });
   }

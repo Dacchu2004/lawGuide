@@ -64,7 +64,7 @@ def retrieve_sections(query: str, state: str, top_k: int = 30):
             "section": p.get("section"),
             "jurisdiction": p.get("jurisdiction"),
             "state": p.get("state"),
-            "sourceLink": p.get("source_link"),
+            "source_link": p.get("source_link"),
         })
 
     return docs

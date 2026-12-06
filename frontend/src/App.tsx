@@ -1,3 +1,4 @@
+import { lazy, Suspense } from "react";
 import { Routes, Route, Navigate } from "react-router-dom";
 import LandingPage from "./pages/LandingPage";
 import AuthPage from "./pages/AuthPage";
@@ -9,11 +10,14 @@ import ForgotPasswordPage from "./pages/ForgotPasswordPage";
 import ProtectedRoute from "./components/ProtectedRoute";
 import HomeLayout from "./layouts/HomeLayout";
 
+const WorkedExamplePage = lazy(() => import("./pages/WorkedExamplePage"));
+
 function App() {
   return (
     <Routes>
       {/* ✅ Public routes */}
       <Route path="/" element={<LandingPage />} />
+      <Route path="/example" element={<Suspense fallback={<p role="status">Loading example…</p>}><WorkedExamplePage /></Suspense>} />
       <Route path="/auth" element={<AuthPage />} />
       <Route path="/forgot-password" element={<ForgotPasswordPage />} />
 
