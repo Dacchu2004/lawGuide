@@ -2,6 +2,8 @@ import { Request, Response } from 'express';
 import prisma from '../config/db';
 import bcrypt from 'bcrypt';
 import jwt from 'jsonwebtoken';
+import { createHash, randomBytes, randomInt } from 'node:crypto';
+import nodemailer from 'nodemailer';
 
 export const signup = async (req: Request, res: Response) => {
   try {
@@ -125,12 +127,22 @@ export const updateProfile = async (req: Request, res: Response) => {
 
 // --- Password Reset Flow ---
 
-import nodemailer from 'nodemailer';
+function hashResetToken(token: string) {
+  return createHash('sha256').update(token).digest('hex');
+}
 
 export const forgotPassword = async (req: Request, res: Response) => {
   try {
     const { email } = req.body;
-    if (!email) return res.status(400).json({ message: "Email is required" });
+    if (typeof email !== 'string' || !email.trim()) {
+      return res.status(400).json({ message: "Email is required" });
+    }
+    const mailConfigured = Boolean(process.env.EMAIL_USER && process.env.EMAIL_PASS);
+    const localDevelopment = process.env.NODE_ENV === 'development' ||
+      (process.env.NODE_ENV === undefined && process.env.npm_lifecycle_event === 'dev');
+    if (!mailConfigured && !localDevelopment) {
+      return res.status(503).json({ message: "Password reset email is temporarily unavailable" });
+    }
 
     // 1. Check user (Always return success to prevent enumeration)
     const user = await prisma.user.findUnique({ where: { email } });
@@ -140,31 +152,25 @@ export const forgotPassword = async (req: Request, res: Response) => {
     }
 
     // 2. Generate OTP (6 digits)
-    const otp = Math.floor(100000 + Math.random() * 900000).toString();
+    const otp = randomInt(100000, 1000000).toString();
     const otpHash = await bcrypt.hash(otp, 10);
 
-    // 3. Clear old OTPs
-    await prisma.passwordResetOTP.deleteMany({ where: { userId: user.id } });
-
-    // 4. Store new OTP (Expires in 3 mins = 180s)
-    await prisma.passwordResetOTP.create({
-      data: {
-        userId: user.id,
-        otpHash,
-        expiresAt: new Date(Date.now() + 180 * 1000), 
-      },
+    await prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${user.id} FOR UPDATE`;
+      await tx.passwordResetOTP.deleteMany({ where: { userId: user.id } });
+      await tx.passwordResetOTP.create({
+        data: { userId: user.id, otpHash, expiresAt: new Date(Date.now() + 180_000) },
+      });
     });
 
-    // 5. Send Email (or Log in Dev)
-    const transporter = nodemailer.createTransport({
-      service: 'gmail', // or use env config
-      auth: {
-        user: process.env.EMAIL_USER,
-        pass: process.env.EMAIL_PASS,
-      },
-    });
-
-    if (process.env.EMAIL_USER && process.env.EMAIL_PASS) {
+    if (mailConfigured) {
+      const transporter = nodemailer.createTransport({
+        service: 'gmail',
+        auth: {
+          user: process.env.EMAIL_USER,
+          pass: process.env.EMAIL_PASS,
+        },
+      });
       await transporter.sendMail({
         from: process.env.EMAIL_USER,
         to: email,
@@ -187,13 +193,16 @@ export const forgotPassword = async (req: Request, res: Response) => {
 export const verifyOtp = async (req: Request, res: Response) => {
   try {
     const { email, otp } = req.body;
-    if (!email || !otp) return res.status(400).json({ message: "Email and OTP required" });
+    if (typeof email !== 'string' || typeof otp !== 'string' || !/^\d{6}$/.test(otp)) {
+      return res.status(400).json({ message: "Email and a 6-digit OTP are required" });
+    }
 
     const user = await prisma.user.findUnique({ where: { email } });
     if (!user) return res.status(400).json({ message: "Invalid Request" });
 
     const record = await prisma.passwordResetOTP.findFirst({
-      where: { userId: user.id },
+      where: { userId: user.id, verified: false },
+      orderBy: { id: 'desc' },
     });
 
     if (!record) return res.status(400).json({ message: "Invalid OTP" });
@@ -205,35 +214,41 @@ export const verifyOtp = async (req: Request, res: Response) => {
 
     // 3. Check Attempts limit (Before verifying)
     if (record.attempts >= record.maxAttempts) {
-        await prisma.passwordResetOTP.delete({ where: { id: record.id } });
         return res.status(400).json({ message: "Too many attempts. Please resend OTP." });
     }
 
     // 4. Verify Hash
     const isMatch = await bcrypt.compare(otp, record.otpHash);
     if (!isMatch) {
-      // Increment attempts
-      const updatedRecord = await prisma.passwordResetOTP.update({
-        where: { id: record.id },
+      const update = await prisma.passwordResetOTP.updateMany({
+        where: { id: record.id, verified: false, attempts: record.attempts },
         data: { attempts: { increment: 1 } },
       });
-
-      // Check if limit hit AFTER increment
-      if (updatedRecord.attempts >= updatedRecord.maxAttempts) {
-        await prisma.passwordResetOTP.delete({ where: { id: record.id } });
+      if (!update.count) {
+        return res.status(400).json({ message: "OTP changed. Please try again." });
+      }
+      const remaining = record.maxAttempts - record.attempts - 1;
+      if (remaining === 0) {
         return res.status(400).json({ message: "Too many attempts. Please resend OTP." });
       }
-
-      return res.status(400).json({ message: `Invalid OTP. Attempts remaining: ${updatedRecord.maxAttempts - updatedRecord.attempts}` });
+      return res.status(400).json({ message: `Invalid OTP. Attempts remaining: ${remaining}` });
     }
 
-    // 5. Success
-    await prisma.passwordResetOTP.update({
-      where: { id: record.id },
-      data: { verified: true },
+    const resetToken = randomBytes(32).toString('hex');
+    const claim = await prisma.passwordResetOTP.updateMany({
+      where: {
+        id: record.id,
+        verified: false,
+        attempts: { lt: record.maxAttempts },
+        expiresAt: { gt: new Date() },
+      },
+      data: { verified: true, otpHash: hashResetToken(resetToken) },
     });
+    if (!claim.count) {
+      return res.status(400).json({ message: "OTP expired or already used. Please resend." });
+    }
 
-    return res.json({ message: "OTP verified successfully" });
+    return res.json({ message: "OTP verified successfully", resetToken });
 
   } catch (error) {
     console.error("Verify OTP Error:", error);
@@ -243,8 +258,11 @@ export const verifyOtp = async (req: Request, res: Response) => {
 
 export const resetPassword = async (req: Request, res: Response) => {
   try {
-    const { email, newPassword } = req.body;
-    if (!email || !newPassword) return res.status(400).json({ message: "Missing fields" });
+    const { email, newPassword, resetToken } = req.body;
+    if (typeof email !== 'string' || typeof newPassword !== 'string' ||
+        typeof resetToken !== 'string' || !/^[a-f0-9]{64}$/.test(resetToken)) {
+      return res.status(400).json({ message: "OTP verification required. Please start over." });
+    }
 
     // Validate Password Strength (Basic)
     if (newPassword.length < 8) {
@@ -254,33 +272,25 @@ export const resetPassword = async (req: Request, res: Response) => {
     const user = await prisma.user.findUnique({ where: { email } });
     if (!user) return res.status(400).json({ message: "Invalid Request" });
 
-    const record = await prisma.passwordResetOTP.findFirst({
-      where: { userId: user.id },
-    });
-
-    // CRITICAL: Ensure Verified
-    if (!record || !record.verified) {
-      return res.status(400).json({ message: "OTP verification required" });
+    const tokenHash = hashResetToken(resetToken);
+    const resetCredential = { userId: user.id, verified: true, otpHash: tokenHash };
+    const record = await prisma.passwordResetOTP.findFirst({ where: resetCredential });
+    if (!record || record.expiresAt <= new Date()) {
+      return res.status(400).json({ message: "Reset request expired or already used. Please start over." });
     }
-
-    // Check expiry for safety
-    if (new Date() > record.expiresAt) {
-        return res.status(400).json({ message: "OTP expired. Please start over." });
-    }
-
-    // Hash New Password
     const hashedPassword = await bcrypt.hash(newPassword, 10);
-
-    // Update User
-    await prisma.user.update({
-      where: { id: user.id },
-      data: { password: hashedPassword },
+    const reset = await prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${user.id} FOR UPDATE`;
+      const consumed = await tx.passwordResetOTP.deleteMany({
+        where: { ...resetCredential, id: record.id, expiresAt: { gt: new Date() } },
+      });
+      if (!consumed.count) return false;
+      await tx.user.update({ where: { id: user.id }, data: { password: hashedPassword } });
+      return true;
     });
-
-    // Delete OTP
-    await prisma.passwordResetOTP.delete({
-      where: { id: record.id },
-    });
+    if (!reset) {
+      return res.status(400).json({ message: "Reset request expired or already used. Please start over." });
+    }
 
     return res.json({ message: "Password reset successful. Please log in." });
 

@@ -8,6 +8,7 @@ import {
 } from "../api/chat";
 import type { ChatMessage, ChatSession } from "../api/chat";
 import { useAuth } from "../context/AuthContext";
+import SectionCitations from "../components/SectionCitations";
 import { useLocation, useNavigate } from "react-router-dom";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -40,6 +41,7 @@ const ChatPage: React.FC = () => {
   const [query, setQuery] = useState("");
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [isSending, setIsSending] = useState(false);
+  const [isLoadingSession, setIsLoadingSession] = useState(false);
 
   // History State
   const [sessions, setSessions] = useState<ChatSession[]>([]);
@@ -119,6 +121,8 @@ const ChatPage: React.FC = () => {
   };
 
   const handleNewChat = async () => {
+    if (isSending || isLoadingSession) return;
+    setIsLoadingSession(true);
     try {
       const newSession = await createHistorySession();
       setSessions([newSession, ...sessions]);
@@ -128,31 +132,38 @@ const ChatPage: React.FC = () => {
       setIsSidebarOpen(false); // Close sidebar on mobile
     } catch (e) {
       console.error("Failed to create new session", e);
+    } finally {
+      setIsLoadingSession(false);
     }
   };
 
   const handleSelectSession = async (sessionId: number) => {
+    if (isSending || isLoadingSession) return;
+    setIsLoadingSession(true);
     try {
-      setCurrentSessionId(sessionId);
       const details = await getHistorySession(sessionId);
 
       // Map backend history to frontend messages
       const mappedMessages: ChatMessage[] = details.messages.map((m) => ({
         role: m.role as "user" | "assistant",
         content: m.content,
+        citations: m.citations,
       }));
 
       setMessages(mappedMessages);
+      setCurrentSessionId(sessionId);
       setIsSidebarOpen(false); // Close sidebar on mobile
     } catch (e) {
       console.error("Failed to load session", e);
+    } finally {
+      setIsLoadingSession(false);
     }
   };
 
   // ================= SEND HANDLER =================
   const handleSend = async (forcedQuery?: string) => {
     const text = forcedQuery || query.trim();
-    if (!text || isSending) return;
+    if (!text || isSending || isLoadingSession) return;
 
     // Optimistic Update
     const userMsg: ChatMessage = { role: "user", content: text };
@@ -183,6 +194,7 @@ const ChatPage: React.FC = () => {
       const aiMsg: ChatMessage = {
         role: "assistant",
         content: replyText,
+        citations: res.retrieved_sections,
       };
 
       setMessages((prev) => [...prev, aiMsg]);
@@ -246,6 +258,7 @@ const ChatPage: React.FC = () => {
         <div className="px-4 flex gap-2">
           <button
             onClick={handleNewChat}
+            disabled={isSending || isLoadingSession}
             className="flex-1 h-10 bg-[#171A1F] text-white rounded-lg flex items-center justify-center gap-2 hover:bg-[#262A33] transition-colors"
           >
             <Plus size={16} />
@@ -267,19 +280,20 @@ const ChatPage: React.FC = () => {
 
           <ul className="space-y-1">
             {sessions.map((session) => (
-              <li
-                key={session.id}
-                onClick={() => handleSelectSession(session.id)}
-                className={`flex items-center gap-3 px-3 py-2 text-sm rounded-md cursor-pointer transition-colors
-                ${
-                  currentSessionId === session.id
-                    ? "bg-[#379AE6]/20 text-[#125D95] font-semibold"
-                    : "text-[#565D6D] hover:bg-black/5"
-                }
-              `}
-              >
-                <MessageSquare size={18} />
-                <span className="truncate">{session.title}</span>
+              <li key={session.id}>
+                <button
+                  type="button"
+                  onClick={() => handleSelectSession(session.id)}
+                  disabled={isSending || isLoadingSession}
+                  className={`flex w-full items-center gap-3 rounded-md px-3 py-2 text-left text-sm transition-colors disabled:opacity-60 ${
+                    currentSessionId === session.id
+                      ? "bg-[#379AE6]/20 text-[#125D95] font-semibold"
+                      : "text-[#565D6D] hover:bg-black/5"
+                  }`}
+                >
+                  <MessageSquare size={18} className="shrink-0" aria-hidden="true" />
+                  <span className="truncate">{session.title}</span>
+                </button>
               </li>
             ))}
           </ul>
@@ -401,6 +415,7 @@ const ChatPage: React.FC = () => {
                         {msg.content}
                       </ReactMarkdown>
                     )}
+                    {msg.citations && <SectionCitations sections={msg.citations} />}
                   </div>
                 </div>
               ))}
@@ -445,7 +460,7 @@ const ChatPage: React.FC = () => {
               </button>
               <button
                 onClick={() => handleSend()}
-                disabled={isSending || !query.trim()}
+                disabled={isSending || isLoadingSession || !query.trim()}
                 className={`p-2 transition-colors rounded-full ${
                   query.trim() && !isSending
                     ? "bg-[#379AE6] text-white hover:bg-blue-600 shadow-md transform hover:scale-105"

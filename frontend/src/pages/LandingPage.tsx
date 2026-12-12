@@ -7,7 +7,7 @@ import {
   Menu,
   X,
 } from "lucide-react";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 import { subscribeNewsletter } from "../api/newsletter";
 import { useState } from "react";
@@ -170,6 +170,9 @@ const LandingPage = () => {
 
           {/* CTA BUTTONS */}
           <div className="flex flex-col sm:flex-row gap-5 justify-center lg:justify-start">
+            <Link to="/example" className="inline-flex h-[50px] items-center justify-center rounded-lg bg-[#125D95] px-6 font-medium text-white hover:bg-[#084976]">
+              Try an example
+            </Link>
             <button
               onClick={() =>
                 handleNavigation("/home/chat", {

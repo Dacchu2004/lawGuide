@@ -55,7 +55,7 @@ async def search_sections(payload: SectionSearchRequest):
             text_primary=text,
             text_english=d["text"],
             jurisdiction=d["jurisdiction"],
-            source_link=d.get("sourceLink"),
+            source_link=d.get("source_link"),
         ))
 
     return SectionSearchResponse(
