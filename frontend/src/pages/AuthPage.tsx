@@ -1,3 +1,4 @@
+import toast from "react-hot-toast";
 import { useState, useEffect } from "react";
 import { Eye, EyeOff, User, Mail, Lock, Languages, MapPin } from "lucide-react";
 import { useNavigate, useLocation } from "react-router-dom";
@@ -39,6 +40,13 @@ export default function AuthPage() {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
+  const switchMode = (signup: boolean) => {
+    if (loading) return;
+    setErrorMsg(null);
+    setSuccessMsg(null);
+    setIsSignUp(signup);
+  };
+
   const handleKeyDown = () => {
     // playClick();
     setErrorMsg(null);
@@ -60,35 +68,41 @@ export default function AuthPage() {
       return;
     }
 
+    if (loading) return;
+    if (isSignUp && !username.trim()) {
+      setErrorMsg("Please enter your full name.");
+      return;
+    }
+
+    let created = false;
     try {
       setLoading(true);
-      if (!isSignUp) {
-        // LOGIN LOGIC
-        const data = await loginRequest({ email, password: pwd });
-        login(data.user, data.token);
-        setSuccessMsg("Login successful!");
-
-        const destination = location.state?.redirectTo || "/home";
-        // Pass remaining state (like autoQuery) to the destination
-        const destState = { ...location.state };
-        delete destState.redirectTo;
-
-        navigate(destination, { state: destState });
-      } else {
-        // SIGNUP LOGIC
-        await signupRequest({
-          email,
-          password: pwd,
-          state,
-          language,
-          username: username || undefined,
-        });
-        setSuccessMsg("Signup successful! Please log in.");
-        // Slide back to login after success
-        setTimeout(() => setIsSignUp(false), 1500);
+      const credentials = { email: email.trim(), password: pwd };
+      if (isSignUp) {
+        await signupRequest({ ...credentials, state, language, username: username.trim() });
+        created = true;
+        setSuccessMsg("Account created. Signing you in…");
       }
+      const data = await loginRequest(credentials);
+      if (!data.user || !data.token) throw new Error("Missing session");
+      login(data.user, data.token);
+      toast.success(created ? "Account created. You’re signed in." : "Signed in successfully.");
+      const { redirectTo, ...rest } = location.state || {};
+      navigate(redirectTo || "/home", { replace: true, state: rest });
     } catch (err: any) {
-      setErrorMsg(err?.response?.data?.message || "Something went wrong.");
+      setSuccessMsg(null);
+      const message = err?.response?.data?.message;
+      if (created) {
+        setIsSignUp(false);
+        setErrorMsg("Account created, but automatic sign-in failed. Please log in below.");
+      } else if (isSignUp && message === "User already exists") {
+        setIsSignUp(false);
+        setErrorMsg("This email already has an account. Please log in below.");
+      } else {
+        setErrorMsg(typeof message === "string" && message
+          ? message
+          : "Couldn’t confirm the request. Check your connection and try signing in.");
+      }
     } finally {
       setLoading(false);
     }
@@ -117,7 +131,7 @@ export default function AuthPage() {
         >
           <form
             onSubmit={handleSubmit}
-            className="bg-white flex flex-col items-center justify-start h-full px-10 py-6 text-center relative overflow-hidden"
+            className="bg-white flex flex-col items-center justify-start h-full px-10 py-6 text-center relative overflow-y-auto"
           >
             <h1 className="font-roboto font-bold text-[28px] leading-tight text-[#171A1F] mb-1 mt-2">
               Create Account
@@ -274,6 +288,12 @@ export default function AuthPage() {
                 </span>
               </div>
 
+              {isSignUp && errorMsg && (
+                <p role="alert" className="text-sm text-red-700">{errorMsg}</p>
+              )}
+              {isSignUp && successMsg && (
+                <p role="status" className="text-sm text-green-700">{successMsg}</p>
+              )}
               {/* Gradient Button */}
               <button
                 disabled={loading}
@@ -299,7 +319,7 @@ export default function AuthPage() {
                 Already have an account?{" "}
                 <button
                   type="button"
-                  onClick={() => setIsSignUp(false)}
+                  onClick={() => switchMode(false)}
                   className="font-bold text-[#2563EB] hover:underline"
                 >
                   Sign In
@@ -346,12 +366,12 @@ export default function AuthPage() {
               Sign in to access your legal tools
             </p>
 
-            {errorMsg && (
+            {!isSignUp && errorMsg && (
               <div className="w-full max-w-[380px] mb-4 p-2 bg-red-50 text-red-500 text-xs rounded border border-red-100">
                 {errorMsg}
               </div>
             )}
-            {successMsg && (
+            {!isSignUp && successMsg && (
               <div className="w-full max-w-[380px] mb-4 p-2 bg-green-50 text-green-600 text-xs rounded border border-green-100">
                 {successMsg}
               </div>
@@ -444,7 +464,7 @@ export default function AuthPage() {
                 New to LawGuide?{" "}
                 <button
                   type="button"
-                  onClick={() => setIsSignUp(true)}
+                  onClick={() => switchMode(true)}
                   className="font-bold text-[#2563EB] hover:underline"
                 >
                   Sign Up
@@ -495,7 +515,7 @@ export default function AuthPage() {
                 Sign in to continue exploring laws and legal guidance.
               </p>
               <button
-                onClick={() => setIsSignUp(false)}
+                onClick={() => switchMode(false)}
                 className="bg-transparent border border-white text-white py-2 px-10 rounded-[6px] font-bold uppercase text-xs tracking-wider hover:bg-white hover:text-[#125D95] transition-colors"
               >
                 Sign In
@@ -516,7 +536,7 @@ export default function AuthPage() {
                 get AI-powered legal guidance.
               </p>
               <button
-                onClick={() => setIsSignUp(true)}
+                onClick={() => switchMode(true)}
                 className="bg-transparent border border-white text-white py-2 px-10 rounded-[6px] font-bold uppercase text-xs tracking-wider hover:bg-white hover:text-[#125D95] transition-colors"
               >
                 Sign Up
