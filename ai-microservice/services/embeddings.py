@@ -10,6 +10,11 @@ QDRANT_URL = os.environ["QDRANT_URL"]
 QDRANT_API_KEY = os.environ["QDRANT_API_KEY"]
 
 COLLECTION_NAME = "legal_sections"
+PDF_ROOT = "https://raw.githubusercontent.com/Dacchu2004/lawGuide/144b18ff93f5ecad41b1dee8359bcf2f73fd2a12/ai-microservice/data"
+PDF_SOURCES = {
+    "Bharatiya Nyaya Sanhita 2023": f"{PDF_ROOT}/BNS_2023.pdf",
+    "Bharatiya Nagarik Suraksha Sanhita 2023": f"{PDF_ROOT}/BNSS_2023.pdf",
+}
 
 # ---------------- CLIENT ----------------
 client = QdrantClient(
@@ -64,7 +69,7 @@ def retrieve_sections(query: str, state: str, top_k: int = 30):
             "section": p.get("section"),
             "jurisdiction": p.get("jurisdiction"),
             "state": p.get("state"),
-            "source_link": p.get("source_link"),
+            "source_link": p.get("source_link") or PDF_SOURCES.get(p.get("act")),
         })
 
     return docs

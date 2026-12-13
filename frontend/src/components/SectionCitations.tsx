@@ -1,3 +1,4 @@
+import { citationSource } from "../citationSource";
 import { BookOpen, ExternalLink } from "lucide-react";
 import type { RetrievedSection } from "../api/chat";
 
@@ -22,7 +23,7 @@ export default function SectionCitations({ sections }: { sections: RetrievedSect
         <BookOpen size={16} aria-hidden="true" /> Retrieved passages
       </h3>
       {sections.map((section, index) => {
-        const source = getSourceUrl(section.source_link);
+        const source = getSourceUrl(citationSource(section.act, section.source_link));
         return (
           <details key={`${section.act}-${section.section}-${index}`} className="rounded-lg border border-[#DAECFA] bg-[#f6fbff] px-3 py-2">
             <summary className="cursor-pointer break-words text-sm font-medium text-[#125D95]">

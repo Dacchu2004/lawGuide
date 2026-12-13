@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import { searchLibrary } from "../api/library";
 import { getAISummary } from "../api/ai";
+import { citationSource } from "../citationSource";
 import type { LibrarySection } from "../api/library";
 import { useAuth } from "../context/AuthContext";
 
@@ -233,7 +234,7 @@ const LibraryPage: React.FC = () => {
 
       const mapped: UISection[] = cleaned.map((r) => ({
         ...r,
-        sourceLink: r.sourceLink ?? r.source_link,
+        sourceLink: citationSource(r.act, r.sourceLink || r.source_link),
         domainUI: (r.domain as DomainType) || "Unknown",
       }));
 
