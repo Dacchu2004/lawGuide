@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { useLocation } from "react-router-dom";
 import {
   Search,
@@ -114,6 +114,8 @@ const LibraryPage: React.FC = () => {
   );
   const [searchQuery, setSearchQuery] = useState("");
   const [isSearching, setIsSearching] = useState(false);
+  const [searchFailed, setSearchFailed] = useState(false);
+  const searchRequest = useRef(0);
 
   const [acts, setActs] = useState<string[]>([]);
   const [filters, setFilters] = useState<Record<string, boolean>>({});
@@ -186,6 +188,8 @@ const LibraryPage: React.FC = () => {
 
   // ✅ SAFE SEARCH (NO UI CHANGE)
   const handleSearch = async (qOverride?: string, dOverride?: string) => {
+    const request = ++searchRequest.current;
+    setSearchFailed(false);
     const q = qOverride !== undefined ? qOverride : searchQuery;
     const d = dOverride !== undefined ? dOverride : selectedDomain;
 
@@ -200,6 +204,7 @@ const LibraryPage: React.FC = () => {
       activeActs.length > 0 || !!d || !!selectedJurisdiction;
 
     if (!q.trim() && !hasActiveFilters) {
+      setIsSearching(false);
       setResults(DEFAULT_LAWS);
       setSelectedResult(DEFAULT_LAWS[0]);
       setAiSummary("");
@@ -209,29 +214,26 @@ const LibraryPage: React.FC = () => {
     setIsSearching(true);
 
     try {
-      const activeActs = Object.entries(filters)
-        .filter(([, checked]) => checked)
-        .map(([act]) => act);
-
       const data = await searchLibrary({
         query: q.trim(),
-        act: activeActs.length >= 1 ? activeActs.join(",") : "",
+        act: activeActs,
         domain: d || "",
         jurisdiction: selectedJurisdiction || "",
       });
+      if (request !== searchRequest.current) return;
 
       // ✅ HARD FILTER: remove fake / empty rows
       const cleaned = (data || []).filter(
-        (r: any) =>
+        (r) =>
           r?.text &&
           typeof r.text === "string" &&
           r.text.trim().length > 30 &&
           r.text.trim() !== "..."
       );
 
-      const mapped: UISection[] = cleaned.map((r: any) => ({
+      const mapped: UISection[] = cleaned.map((r) => ({
         ...r,
-        sourceLink: r.source_link, // IMPORTANT FIX
+        sourceLink: r.sourceLink ?? r.source_link,
         domainUI: (r.domain as DomainType) || "Unknown",
       }));
 
@@ -242,16 +244,22 @@ const LibraryPage: React.FC = () => {
       // On mobile, if searching, maybe don't auto-select to show list first?
       // Actually, standard behavior: don't auto-open details on mobile search
     } catch (err) {
+      if (request !== searchRequest.current) return;
       console.error("Search failed:", err);
+      setSearchFailed(true);
       setResults([]);
       setSelectedResult(null);
       setAiSummary("");
     } finally {
-      setIsSearching(false);
+      if (request === searchRequest.current) setIsSearching(false);
     }
   };
 
-  // Handle Navigation Loop from Home Page
+  useEffect(() => {
+    handleSearch();
+  }, [selectedDomain, selectedJurisdiction, filters]);
+
+  // Handle a prefilled search from the home page.
   useEffect(() => {
     const state = location.state as { query?: string; domain?: string } | null;
     if (state) {
@@ -261,16 +269,8 @@ const LibraryPage: React.FC = () => {
       // Trigger search immediately with incoming values
       handleSearch(state.query, state.domain);
 
-      // Clear state to prevent loop on refresh? (Optional, but React Router keeps state)
-      // window.history.replaceState({}, document.title) // risky if user refreshes
     }
   }, [location.state]);
-
-  useEffect(() => {
-    // Only auto-search if filters change, NOT purely on text change (user must click search)
-    // We execute handleSearch() on any filter change, enabling "clear all filters" to revert results.
-    handleSearch();
-  }, [selectedDomain, selectedJurisdiction, filters]);
 
   const fetchAISummary = async (section: UISection) => {
     if (!section?.text) return;
@@ -469,8 +469,15 @@ const LibraryPage: React.FC = () => {
             </div>
           ))}
 
-          {results.length === 0 && (
-            <p className="p-4 text-sm text-gray-500">No results found</p>
+          {!isSearching && results.length === 0 && (
+            searchFailed ? (
+              <div role="alert" className="p-4 text-sm text-slate-700">
+                <p>Library search is temporarily unavailable.</p>
+                <button type="button" onClick={() => handleSearch()} className="mt-2 font-semibold text-[#125D95] underline">
+                  Try again
+                </button>
+              </div>
+            ) : <p className="p-4 text-sm text-gray-500">No results found</p>
           )}
         </section>
 

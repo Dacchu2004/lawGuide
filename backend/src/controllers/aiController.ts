@@ -2,6 +2,7 @@
 import { Request, Response } from "express";
 import prisma from "../config/db";
 import axios from "axios";
+import { encodeAnswer } from "./chatMessageContent";
 
 interface AuthUser {
   id: number;
@@ -11,6 +12,7 @@ interface AuthUser {
 
 // POST /ai/chat
 export const askChatbot = async (req: Request, res: Response) => {
+  let queryId: number | undefined;
   try {
     const authUser = (req as any).user as AuthUser | undefined;
 
@@ -31,6 +33,25 @@ export const askChatbot = async (req: Request, res: Response) => {
       return res.status(400).json({ message: "query_text is required" });
     }
 
+    if (sessionId != null && typeof sessionId !== "number" &&
+        (typeof sessionId !== "string" || !/^\d+$/.test(sessionId))) {
+      return res.status(400).json({ message: "Invalid session ID" });
+    }
+    const requestedSessionId = sessionId == null ? null : Number(sessionId);
+    if (requestedSessionId !== null && (
+      !Number.isSafeInteger(requestedSessionId) || requestedSessionId < 1 ||
+      requestedSessionId > 2_147_483_647
+    )) {
+      return res.status(400).json({ message: "Invalid session ID" });
+    }
+    const existingSession = requestedSessionId === null ? null : await prisma.chatSession.findFirst({
+      where: { id: requestedSessionId, userId: authUser.id },
+      select: { id: true, title: true },
+    });
+    if (requestedSessionId !== null && !existingSession) {
+      return res.status(404).json({ message: "Session not found" });
+    }
+
     // 1️⃣ Resolve state & language
     const effectiveState = state_override || authUser.state || "India";
     const effectiveLanguage = language_override || authUser.language || "en";
@@ -45,9 +66,10 @@ export const askChatbot = async (req: Request, res: Response) => {
         status: "pending",
       },
     });
+    queryId = queryRow.id;
 
     // 2.5️⃣ Handle Session & Message Saving
-    let currentSessionId = sessionId ? Number(sessionId) : null;
+    let currentSessionId = existingSession?.id ?? null;
     
     // Create new session if none provided
     if (!currentSessionId) {
@@ -60,14 +82,9 @@ export const askChatbot = async (req: Request, res: Response) => {
       currentSessionId = newSession.id;
     } else {
       // Check if session has default title "New Consultancy" and update it
-      const existingSession = await prisma.chatSession.findUnique({
-        where: { id: currentSessionId },
-        select: { title: true },
-      });
-
-      if (existingSession && existingSession.title === "New Consultancy") {
-        await prisma.chatSession.update({
-          where: { id: currentSessionId },
+      if (existingSession?.title === "New Consultancy") {
+        await prisma.chatSession.updateMany({
+          where: { id: currentSessionId, userId: authUser.id, title: "New Consultancy" },
           data: {
             title: query_text.substring(0, 30) + (query_text.length > 30 ? "..." : ""),
           },
@@ -110,23 +127,23 @@ export const askChatbot = async (req: Request, res: Response) => {
     const aiAnswer = aiData.answer_primary || aiData.answer_english || "I currently have no response.";
 
     // Save AI Response
-    await prisma.chatMessage.create({
-      data: {
-        sessionId: currentSessionId,
-        role: "assistant", // match schema
-        content: aiAnswer,
-      },
-    });
-
-     // Update request processing status
-     await prisma.query.update({
-      where: { id: queryRow.id },
-      data: {
-        status: aiData.status || "answered",
-        confidence: typeof aiData.confidence === "number" ? aiData.confidence : null,
-        aiResponse: aiAnswer,
-      },
-    });
+    await prisma.$transaction([
+      prisma.chatMessage.create({
+        data: {
+          sessionId: currentSessionId,
+          role: "assistant",
+          content: encodeAnswer(aiAnswer, aiData.retrieved_sections),
+        },
+      }),
+      prisma.query.update({
+        where: { id: queryRow.id },
+        data: {
+          status: aiData.status || "answered",
+          confidence: typeof aiData.confidence === "number" ? aiData.confidence : null,
+          aiResponse: aiAnswer,
+        },
+      }),
+    ]);
 
     // 6️⃣ Return combined data to frontend
     return res.json({
@@ -141,12 +158,11 @@ export const askChatbot = async (req: Request, res: Response) => {
     console.error("askChatbot error:", error?.message || error);
 
     // Try to update Query row to 'error' if it exists
-    const queryId = (req as any).queryRowId as number | undefined;
     if (queryId) {
-      await prisma.query.update({
-        where: { id: queryId },
+      await prisma.query.updateMany({
+        where: { id: queryId, status: "pending" },
         data: { status: "error" },
-      });
+      }).catch((updateError: unknown) => console.error("Failed to record chat error", updateError));
     }
 
     return res.status(500).json({ message: "Chatbot failed. Please try again later." });

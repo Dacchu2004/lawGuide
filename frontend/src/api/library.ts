@@ -9,12 +9,13 @@ export interface LibrarySection {
   state?: string;
   domain?: string;
   sourceLink?: string;
+  source_link?: string;
   createdAt?: string;
 }
 
 export interface LibrarySearchPayload {
   query: string;
-  act?: string;
+  act?: string | string[];
   section?: string;
   domain?: string;           // ✅ ADD
   jurisdiction?: string;     // ✅ ADD
@@ -24,14 +25,13 @@ export interface LibrarySearchPayload {
 export async function searchLibrary(
   payload: LibrarySearchPayload
 ): Promise<LibrarySection[]> {
-  const params: any = {};
-
-  if (payload.query) params.query = payload.query;
-  if (payload.act) params.act = payload.act;
-  if (payload.section) params.section = payload.section;
-  if (payload.domain) params.domain = payload.domain;               // ✅ FIX
-  if (payload.jurisdiction)
-    params.jurisdiction = payload.jurisdiction;                     // ✅ FIX
+  const params = new URLSearchParams();
+  if (payload.query) params.set("query", payload.query);
+  if (Array.isArray(payload.act)) payload.act.forEach((act) => params.append("act", act));
+  else if (payload.act) params.set("act", payload.act);
+  if (payload.section) params.set("section", payload.section);
+  if (payload.domain) params.set("domain", payload.domain);
+  if (payload.jurisdiction) params.set("jurisdiction", payload.jurisdiction);
 
   const res = await api.get("/laws/search", { params });
   return res.data.results;

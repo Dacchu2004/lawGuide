@@ -56,11 +56,12 @@ export async function forgotPasswordRequest(email: string): Promise<void> {
 }
 
 // POST /auth/verify-otp
-export async function verifyOtpRequest(email: string, otp: string): Promise<void> {
-  await api.post("/auth/verify-otp", { email, otp });
+export async function verifyOtpRequest(email: string, otp: string): Promise<string> {
+  const res = await api.post<{ resetToken: string }>("/auth/verify-otp", { email, otp });
+  return res.data.resetToken;
 }
 
 // POST /auth/reset-password
-export async function resetPasswordRequest(email: string, newPassword: string): Promise<void> {
-  await api.post("/auth/reset-password", { email, newPassword });
+export async function resetPasswordRequest(email: string, newPassword: string, resetToken: string): Promise<void> {
+  await api.post("/auth/reset-password", { email, newPassword, resetToken });
 }

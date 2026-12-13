@@ -51,7 +51,10 @@ export const searchLaws = async (req: Request, res: Response) => {
     const where: any = {};
 
     // ✅ DYNAMIC FILTERS
-    if (act) {
+    if (Array.isArray(act)) {
+      const acts = act.filter((name): name is string => typeof name === "string" && Boolean(name.trim()));
+      if (acts.length) where.act = { in: acts, mode: "insensitive" };
+    } else if (act) {
       where.act = { contains: String(act), mode: "insensitive" };
     }
 
@@ -63,8 +66,9 @@ export const searchLaws = async (req: Request, res: Response) => {
       where.jurisdiction = String(jurisdiction);
     }
 
-    // ✅ ONLY REAL LEGAL SECTIONS
-    where.section = { contains: "Section", mode: "insensitive" };
+    // State records in the corpus use bare Act numbers as their labels.
+    const stateSearch = jurisdiction === "state";
+    where.section = stateSearch ? { not: "" } : { contains: "Section", mode: "insensitive" };
 
     // ✅ REMOVE JUNK DOCS
     where.NOT = [
@@ -82,7 +86,9 @@ export const searchLaws = async (req: Request, res: Response) => {
         ? sec
         : `Section ${sec}`;
 
-      where.section = { contains: normalized, mode: "insensitive" };
+      where.section = stateSearch
+        ? { equals: normalized.replace(/^section\s+/i, ""), mode: "insensitive" }
+        : { contains: normalized, mode: "insensitive" };
     }
 
     const qRaw = query ? String(query).trim() : "";
@@ -172,23 +178,34 @@ export const searchLaws = async (req: Request, res: Response) => {
       .map((r) => r.row);
 
     // ✅ SEMANTIC AI FALLBACK
-    if (ranked.length === 0 && qRaw) {
+    // Semantic search cannot enforce the library's structured filters.
+    if (ranked.length === 0 && qRaw && !act && !section && !domain && !jurisdiction) {
       try {
         const aiUrl = process.env.AI_SERVICE_URL || "http://localhost:8001";
 
         const semantic = await axios.post(`${aiUrl}/search-sections`, {
           query_text: qRaw,
           top_k: 10,
-        });
+        }, { timeout: 10_000 });
 
+        const results = semantic.data.results.map(
+          (row: { act: string; section: string; text_primary?: string; text_english?: string; source_link?: string }, index: number) => ({
+            ...row,
+            id: `semantic-${index}-${row.act}-${row.section}`,
+            text: row.text_primary || row.text_english || "",
+            sourceLink: row.source_link,
+          }),
+        );
         res.json({
-          count: semantic.data.results.length,
-          results: semantic.data.results,
+          count: results.length,
+          results,
           source: "semantic",
         });
         return;
       } catch (err) {
         console.error("Semantic fallback failed:", err);
+        res.status(503).json({ message: "Library search is temporarily unavailable." });
+        return;
       }
     }
     const normalized = ranked.map((row) => ({
